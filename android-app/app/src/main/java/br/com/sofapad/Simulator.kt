@@ -106,6 +106,7 @@ class Simulator : ViewModel() {
     fun startPairing(config: ConnectionSettings, code: String, name: String) {
         if (pairingBusy || state.textPending) return
         // O agente atende uma conexão por vez; encerrar o controle antes de parear novamente.
+        val previous = pairedPc.takeIf { state.remoteMode }
         simulation()
         pairingBusy = true
         pairingError = ""
@@ -124,6 +125,8 @@ class Simulator : ViewModel() {
             } catch (error: Exception) {
                 if (error is kotlinx.coroutines.CancellationException) throw error
                 pairingError = (error as? PairingException)?.message ?: PairingFailure.UNKNOWN.message
+                // Não pareou o novo: volta ao PC que já estava em uso, em vez de ficar na simulação.
+                if (previous != null) { connect(previous, ::post); if (!foreground) pause() }
             } finally {
                 client.close()
                 if (activePairing === client) activePairing = null
@@ -198,13 +201,15 @@ class Simulator : ViewModel() {
     fun connect(settings: ConnectionSettings, post: (() -> Unit) -> Unit) {
         val generation = ++connectionGeneration
         remote?.close()
-        state = state.copy(remoteMode = true, sentText = "", leftDown = false, rightDown = false, liveText = "", liveWarning = "", linkProblem = "", agentVersion = null)
+        state = state.copy(remoteMode = true, sentText = "", leftDown = false, rightDown = false, liveText = "", liveWarning = "", linkProblem = "", agentVersion = null, event = "Conectando ao PC…")
         remote = RemoteConnection(
             onState = { value -> post { if (generation == connectionGeneration) {
                 state = state.copy(
                     link = value, leftDown = false, rightDown = false,
                     textPending = value == LinkState.READY && state.textPending,
                     deliveryWarning = if (value != LinkState.READY && state.textPending) "Envio não confirmado. Confira o texto no PC antes de tentar novamente." else state.deliveryWarning,
+                    // Conectou: o rodapé não pode continuar dizendo que está sem conexão.
+                    event = if (value == LinkState.READY) REMOTE_READY else state.event,
                 )
                 // O aviso fica enquanto a conexão oscila e some após um tempo estável.
                 val epoch = ++problemEpoch
@@ -224,6 +229,10 @@ class Simulator : ViewModel() {
                 if (state.textPending || !state.liveTyping) state.copy(textPending = false, deliveryWarning = "Envio não confirmado. Confira o texto no PC antes de tentar novamente.")
                 // Não se sabe o que chegou: recomeçar do zero em vez de apagar às cegas no PC.
                 else state.copy(liveText = "", liveWarning = LIVE_UNCERTAIN)
+            } },
+            // Um ⌫ ou Enter perdido deixaria o campo diferente do PC: mesmo recomeço do texto perdido.
+            onUncertainKey = { post { if (generation == connectionGeneration && state.liveTyping && state.screen == Screen.TYPING)
+                state = state.copy(liveText = "", liveWarning = LIVE_UNCERTAIN)
             } },
         ).also { it.connect(settings) }
     }
@@ -263,7 +272,8 @@ class Simulator : ViewModel() {
         Protocol.encode(++seq, command)
         if (state.remoteMode) {
             if (remote?.submit(command) != true) {
-                state = state.copy(leftDown = false, rightDown = false, event = "Sem conexão. Nenhum comando foi guardado para repetir.")
+                // Soltar os botões é automático (trocar de tela, sair do app): não é um comando perdido da pessoa.
+                state = state.copy(leftDown = false, rightDown = false, event = if (command == Command.ReleaseAll) state.event else "Sem conexão. Nenhum comando foi guardado para repetir.")
                 return false
             }
             state = when (command) {
@@ -396,6 +406,7 @@ class Simulator : ViewModel() {
 
     private companion object {
         const val PROBE_MISMATCH = "O código de conferência não é o do seu PC. Não continue: confira o endereço em Status no PC e tente de novo. Se repetir, outro aparelho da rede pode estar se passando pelo PC."
+        const val REMOTE_READY = "Deslize para mover o cursor do PC."
         const val PROBLEM_CLEAR_MS = 10_000L
         const val MAX_PROBLEM_LOG = 20
         const val LIVE_UNCERTAIN = "A conexão falhou durante a digitação. Confira o texto no PC; o campo recomeçou vazio."

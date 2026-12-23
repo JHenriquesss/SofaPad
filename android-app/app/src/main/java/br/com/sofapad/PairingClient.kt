@@ -4,8 +4,6 @@ import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import javax.net.ssl.SSLHandshakeException
-import javax.net.ssl.SSLPeerUnverifiedException
 import kotlinx.serialization.json.*
 import okhttp3.*
 
@@ -79,7 +77,7 @@ class PairingClient(
                 }
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                     finish(when {
-                        t is SSLHandshakeException || t is SSLPeerUnverifiedException -> PairingFailure.IDENTITY
+                        t.isIdentityFailure() -> PairingFailure.IDENTITY
                         response?.code in listOf(401, 403) -> PairingFailure.CODE
                         response != null -> PairingFailure.INVALID_REPLY
                         else -> PairingFailure.NETWORK

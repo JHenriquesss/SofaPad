@@ -1,10 +1,10 @@
 # Como usar o SofaPad
 
-Agente Windows 0.3.10 e APK Android 0.3.10 de desenvolvimento: o fluxo está implementado e o teste em celular físico está em andamento; o aceite doméstico ainda está pendente.
+Agente Windows 0.3.11 e APK Android 0.3.11 de desenvolvimento: o fluxo está implementado e o teste em celular físico está em andamento; o aceite doméstico ainda está pendente.
 
 ## Preparar o PC
 
-1. Coloque `SofaPad-agent-0.3.10.exe` numa pasta permanente do seu usuário, por exemplo `Documentos\SofaPad`. Não precisa executar como administrador.
+1. Coloque `SofaPad-agent-0.3.11.exe` numa pasta permanente do seu usuário, por exemplo `Documentos\SofaPad`. Não precisa executar como administrador.
 2. Abra o programa. O ícone do SofaPad (um sofá azul) aparece perto do relógio; pode estar dentro da seta de ícones ocultos. Passe o mouse sobre ele para ver a versão. O build release não abre console.
    - **Para atualizar, basta abrir o arquivo novo:** ele fecha o SofaPad que estava aberto, assume o lugar e passa a iniciar com o Windows. Não é preciso escolher `Sair` antes.
    - `Status` mostra a versão, o arquivo em uso e se o início automático aponta para ele.
@@ -49,7 +49,7 @@ Para ver o texto aparecer no PC enquanto digita, toque em **`Tempo real`** (no c
 
 ## Bloquear um celular ou trocar de PC
 
-No PC, abra a bandeja e escolha `Dispositivos > Revogar: nome do celular`. Confirme. A conexão atual é encerrada e esse celular precisa de outro pareamento. O agente admite até dez autorizações; novos pareamentos emitem tokens novos, e os anteriores continuam na lista até serem revogados.
+No PC, abra a bandeja e escolha `Dispositivos > Revogar: nome do celular`. Confirme. A conexão atual é encerrada e esse celular precisa de outro pareamento. O agente admite até dez autorizações; novos pareamentos emitem tokens novos, e os anteriores continuam na lista até serem revogados. Com a lista cheia, `Parear celular` pede para revogar um aparelho antes de começar.
 
 No celular, `Esquecer este PC` apaga a autorização local. Para um aparelho perdido, a revogação deve ser feita no PC. O app guarda um PC por vez; o Windows pode autorizar vários celulares, com um controlador conectado por vez.
 

@@ -52,6 +52,17 @@ pub fn close_running_instance() -> bool {
     let window = unsafe { FindWindowW(wide("SofaPadTray").as_ptr(), ptr::null()) };
     !window.is_null() && unsafe { PostMessageW(window, WM_CLOSE, 0, 0) } != 0
 }
+/// Fim da sessão do Windows. A pergunta (`WM_QUERYENDSESSION`) só autoriza: a pessoa ou outro programa
+/// ainda pode cancelar o desligamento, e o SofaPad precisa continuar atendendo. Encerra na confirmação.
+fn end_session(runtime: &Runtime, message: u32, wparam: WPARAM) -> LRESULT {
+    if message == WM_QUERYENDSESSION {
+        return 1;
+    }
+    if wparam != 0 {
+        runtime.stop();
+    }
+    0
+}
 unsafe extern "system" fn procedure(
     window: HWND,
     message: u32,
@@ -164,8 +175,8 @@ unsafe extern "system" fn procedure(
                         MB_OK,
                     );
                 }
-                2 => {
-                    if let Ok(code) = runtime.vault.open_window() {
+                2 => match runtime.vault.open_window() {
+                    Ok(code) => {
                         runtime.disconnect();
                         let status = runtime.status.lock().map(|s| s.clone()).unwrap_or_default();
                         if let Ok(identity) = runtime.vault.identity() {
@@ -179,7 +190,10 @@ unsafe extern "system" fn procedure(
                             );
                         }
                     }
-                }
+                    Err(error) => {
+                        dialog(&error.to_string(), MB_OK | MB_ICONWARNING);
+                    }
+                },
                 3 => runtime.vault.cancel_pairing(),
                 4 => {
                     if set_startup(!starts_with_windows).is_err() {
@@ -227,10 +241,7 @@ unsafe extern "system" fn procedure(
             }
             0
         }
-        WM_QUERYENDSESSION => {
-            runtime.stop();
-            1
-        }
+        WM_QUERYENDSESSION | WM_ENDSESSION => end_session(runtime, message, wparam),
         _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
     }
 }
@@ -307,18 +318,33 @@ pub fn run(runtime: Arc<Runtime>) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::sync::{Mutex, atomic::AtomicBool};
-    #[test]
-    #[ignore = "Teste opt-in da bandeja real: cria e remove somente seu ícone, sem servidor ou entrada"]
-    fn native_tray_starts_and_cleans_up() {
+    fn runtime() -> Arc<Runtime> {
         let vault = Arc::new(
             crate::pairing::Vault::open(None, Box::new(|_| Ok(())), Box::new(|_| false)).unwrap(),
         );
-        let runtime = Arc::new(Runtime {
+        Arc::new(Runtime {
             access: Arc::new(crate::secure::Access::persistent(vault.clone())),
             vault,
             status: Mutex::new("Teste local".into()),
             stop: AtomicBool::new(false),
-        });
+        })
+    }
+    #[test]
+    fn canceled_shutdown_keeps_the_agent_working() {
+        let runtime = runtime();
+        assert_eq!(end_session(&runtime, WM_QUERYENDSESSION, 0), 1);
+        assert_eq!(end_session(&runtime, WM_ENDSESSION, 0), 0);
+        assert!(
+            !runtime.stop.load(Ordering::SeqCst),
+            "desligamento cancelado"
+        );
+        end_session(&runtime, WM_ENDSESSION, 1);
+        assert!(runtime.stop.load(Ordering::SeqCst), "sessão encerrando");
+    }
+    #[test]
+    #[ignore = "Teste opt-in da bandeja real: cria e remove somente seu ícone, sem servidor ou entrada"]
+    fn native_tray_starts_and_cleans_up() {
+        let runtime = runtime();
         run(runtime.clone()).unwrap();
         assert!(runtime.stop.load(Ordering::SeqCst));
     }

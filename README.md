@@ -21,6 +21,7 @@ Funciona sem contas, nuvem ou transmissão de tela. O agente guarda a identidade
 - [Backspace no tempo real apaga texto que já estava no PC — APK 0.3.8](docs/backspace-tempo-real-0.3.8.md).
 - [Avisos de conexão, versão do agente e ícone — 0.3.9](docs/avisos-de-conexao-0.3.9.md).
 - [Pareamento em três passos — 0.3.10](docs/pareamento-em-etapas-0.3.10.md).
+- [Correções de reconexão, avisos e pareamento — 0.3.11](docs/correcoes-0.3.11.md).
 - [Segurança e validação da Etapa C](docs/validacao-etapa-c.md).
 - [Conectar celular e PC na Etapa B](docs/conexao-etapa-b.md).
 - [Testes manuais](docs/testes-manuais.md).
