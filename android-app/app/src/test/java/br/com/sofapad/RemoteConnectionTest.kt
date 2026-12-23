@@ -223,4 +223,82 @@ class RemoteConnectionTest {
             awaitState(states, LinkState.RECONNECTING)
         } finally { connection.close(); server.close() }
     }
+
+    private val hello = """{"v":1,"type":"hello","mode":"control","authorized":true,"agent":"0.3.11"}"""
+    private fun ack(text: String) = """{"v":1,"type":"ack","seq":${Json.parseToJsonElement(text).jsonObject.getValue("seq")},"mode":"control"}"""
+
+    @Test fun connectionDroppedDuringTheHandshakeIsRetriedInsteadOfBlamingTheIdentity() {
+        val accepted = AtomicInteger()
+        java.net.ServerSocket(0).use { server ->
+            Thread { runCatching { while (true) server.accept().use { accepted.incrementAndGet(); it.getInputStream().read(ByteArray(64)) } } }.apply { isDaemon = true; start() }
+            val states = LinkedBlockingQueue<LinkState>()
+            val problems = LinkedBlockingQueue<LinkProblem>()
+            val connection = RemoteConnection({ states.offer(it) }, {}, {}, { problems.offer(it) })
+            try {
+                connection.connect(ConnectionSettings("127.0.0.1", server.localPort, token, token))
+                assertEquals("a pessoa fica sabendo do motivo", LinkProblem.UNREACHABLE, problems.poll(8, TimeUnit.SECONDS))
+                assertTrue("tentou de novo sozinho", accepted.get() >= 3)
+                assertFalse(states.contains(LinkState.REJECTED))
+            } finally { connection.close() }
+        }
+    }
+
+    @Test fun unconfirmedKeysThatChangeTheTextAreReportedOnce() {
+        for ((key, expected) in listOf(Shortcut.BACKSPACE to 1, Shortcut.ENTER to 1, Shortcut.CTRL_C to 0)) {
+            val (server, fingerprint) = tlsServer()
+            server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) { webSocket.send(hello) }
+                override fun onMessage(webSocket: WebSocket, text: String) { webSocket.cancel() }
+            }))
+            val states = LinkedBlockingQueue<LinkState>()
+            val texts = AtomicInteger()
+            val keys = AtomicInteger()
+            val connection = RemoteConnection({ states.offer(it) }, {}, { texts.incrementAndGet() }, onUncertainKey = { keys.incrementAndGet() })
+            try {
+                connection.connect(ConnectionSettings("127.0.0.1", server.port, fingerprint, token))
+                awaitState(states, LinkState.READY)
+                assertTrue(connection.submit(Command.Key(key)))
+                awaitState(states, LinkState.RECONNECTING)
+                assertEquals(key.name, expected, keys.get())
+                assertEquals(0, texts.get())
+            } finally { connection.close(); server.close() }
+        }
+    }
+
+    private fun waitUntil(what: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(8)
+        while (System.nanoTime() < deadline) { if (condition()) return; Thread.sleep(10) }
+        fail(what)
+    }
+
+    @Test fun footerFollowsTheConnectionAndLostBackspaceRestartsTheLiveField() {
+        val (server, fingerprint) = tlsServer()
+        val release = java.util.concurrent.CountDownLatch(1)
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
+            override fun onOpen(webSocket: WebSocket, response: Response) { release.await(5, TimeUnit.SECONDS); webSocket.send(hello) }
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                if ("BACKSPACE" in text) webSocket.cancel() else webSocket.send(ack(text))
+            }
+        }))
+        val simulator = Simulator()
+        // Uma thread só, como a principal do Android.
+        val main = java.util.concurrent.Executors.newSingleThreadExecutor()
+        fun <T> onMain(block: () -> T): T = main.submit(java.util.concurrent.Callable { block() }).get(5, TimeUnit.SECONDS)
+        try {
+            onMain { simulator.connect(ConnectionSettings("127.0.0.1", server.port, fingerprint, token)) { main.execute(it) } }
+            assertFalse(onMain { simulator.state.event }.contains("simulado"))
+            onMain { simulator.releaseAll() }
+            assertFalse("soltar botões sozinho não é aviso", onMain { simulator.state.event }.contains("Sem conexão"))
+            onMain { simulator.dispatch(Command.Move(1f, 1f)) }
+            assertTrue(onMain { simulator.state.event }.contains("Sem conexão"))
+            release.countDown()
+            waitUntil("não conectou") { onMain { simulator.state.link } == LinkState.READY }
+            assertEquals("Deslize para mover o cursor do PC.", onMain { simulator.state.event })
+
+            onMain { simulator.show(Screen.TYPING); simulator.setLiveTyping(true); simulator.liveEdit("abc") }
+            Thread.sleep(300)
+            onMain { assertTrue(simulator.liveEdit("ab")) }
+            waitUntil("o espelho não recomeçou") { onMain { simulator.state.liveWarning.isNotEmpty() && simulator.state.liveText.isEmpty() } }
+        } finally { onMain { simulator.simulation() }; main.shutdown(); server.close() }
+    }
 }

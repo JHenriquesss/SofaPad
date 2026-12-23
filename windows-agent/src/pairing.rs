@@ -34,6 +34,8 @@ pub struct PairPermit {
     epoch: u64,
     deadline: Instant,
 }
+/// Limite de aparelhos autorizados ao mesmo tempo.
+pub const MAX_DEVICES: usize = 10;
 type Save = dyn Fn(&[u8]) -> io::Result<()> + Send + Sync;
 type Confirm = dyn Fn(&str) -> bool + Send + Sync;
 
@@ -55,7 +57,7 @@ impl Vault {
                 let value: Stored = serde_json::from_slice(bytes).map_err(|_| {
                     io::Error::other("Registro privado inválido; não foi substituído")
                 })?;
-                if value.v != 1 || value.devices.len() > 10 {
+                if value.v != 1 || value.devices.len() > MAX_DEVICES {
                     return Err(io::Error::other("Versão de registro incompatível"));
                 }
                 Identity::from_der(value.certificate.clone(), value.key.clone())?;
@@ -89,6 +91,12 @@ impl Vault {
         Identity::from_der(state.certificate.clone(), state.key.clone())
     }
     pub fn open_window(&self) -> io::Result<String> {
+        // Avisar antes: com a lista cheia, a pessoa faria todos os passos para falhar no fim.
+        if self.devices().len() >= MAX_DEVICES {
+            return Err(io::Error::other(format!(
+                "Já há {MAX_DEVICES} aparelhos autorizados, que é o limite. Parear de novo o mesmo celular também conta.\n\nNo menu do sofá, abra Dispositivos, escolha Revogar em um que não usa mais e tente parear outra vez."
+            )));
+        }
         let code = random_hex(4)?;
         let mut window = self
             .window
@@ -158,7 +166,7 @@ impl Vault {
             .state
             .lock()
             .map_err(|_| io::Error::other("Registro indisponível"))?;
-        if state.devices.len() >= 10 {
+        if state.devices.len() >= MAX_DEVICES {
             return Err(io::Error::other(
                 "Revogue um aparelho antes de parear outro",
             ));
@@ -260,6 +268,21 @@ mod tests {
                 .is_none()
         );
         assert!(vault.devices().is_empty());
+    }
+    #[test]
+    fn full_device_list_is_reported_before_pairing_starts() {
+        let vault = Vault::open(None, Box::new(|_| Ok(())), Box::new(|_| true)).unwrap();
+        for _ in 0..MAX_DEVICES {
+            let code = vault.open_window().unwrap();
+            vault
+                .grant("Meu celular", vault.consume_code(&code).unwrap())
+                .unwrap();
+        }
+        let error = vault.open_window().unwrap_err().to_string();
+        assert!(error.contains("Revogar"), "{error}");
+        assert!(!vault.pairing_active(), "não bloqueia o celular em uso");
+        vault.revoke(&vault.devices()[0].0).unwrap();
+        assert!(vault.open_window().is_ok());
     }
     #[test]
     fn persistence_rotation_and_revocation() {

@@ -81,6 +81,22 @@ class PairingTest {
             }
         } finally { server.close() }
     }
+    @Test fun connectionDroppedDuringTheHandshakeIsANetworkFailureNotAnotherIdentity() {
+        ServerSocket(0).use { server ->
+            Thread { runCatching { server.accept().use { it.getInputStream().read(ByteArray(64)) } } }.apply { isDaemon = true; start() }
+            val config = ConnectionSettings("127.0.0.1", server.localPort, "a".repeat(64), "0".repeat(64), true)
+            PairingClient().use { client ->
+                assertEquals(PairingFailure.NETWORK, assertThrows(PairingException::class.java) { client.pair(config, "1234abcd", "Celular") }.failure)
+            }
+        }
+    }
+    @Test fun anotherCertificateIsStillAnIdentityFailure() {
+        val (server, config) = server()
+        try { PairingClient().use { client ->
+            val other = ConnectionSettings(config.host, config.port, "0".repeat(64), "0".repeat(64), true)
+            assertEquals(PairingFailure.IDENTITY, assertThrows(PairingException::class.java) { client.pair(other, "1234abcd", "Celular") }.failure)
+        } } finally { server.close() }
+    }
     @Test fun closedPortReportsNetworkFailureWithoutLeakingTheCode() {
         val port = ServerSocket(0).use { it.localPort }
         val config = ConnectionSettings("127.0.0.1", port, "a".repeat(64), "0".repeat(64), true)

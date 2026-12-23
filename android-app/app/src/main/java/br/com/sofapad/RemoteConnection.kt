@@ -10,7 +10,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.SocketFactory
 import javax.net.ssl.SSLContext
-import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
 import javax.net.ssl.X509TrustManager
 import kotlinx.serialization.json.*
 import okhttp3.*
@@ -73,6 +73,13 @@ class PinnedTrust(private val fingerprint: String) : X509TrustManager {
     }
 }
 
+/**
+ * O PC apresentou outra identidade? Uma conexão que cai no meio do aperto de mão (agente reiniciando,
+ * Wi-Fi lento) também chega como SSLHandshakeException, mas é passageira: só o certificado decide.
+ */
+fun Throwable.isIdentityFailure(): Boolean =
+    generateSequence(this) { it.cause }.take(8).any { it is CertificateException || it is SSLPeerUnverifiedException }
+
 enum class LinkState(val label: String) {
     DISCONNECTED("Sem conexão com o PC"), CONNECTING("Conectando…"), READY("PC conectado"),
     RECONNECTING("Tentando reconectar…"), PAUSED("Conexão pausada"), REJECTED("Confira identidade e código no PC"),
@@ -124,7 +131,8 @@ class CommandBuffer {
         queue.addLast(command); return true
     }
     @Synchronized fun poll(): Command? = queue.removeFirstOrNull()
-    @Synchronized fun clear(): Boolean { val text = queue.any { it is Command.Text }; queue.clear(); return text }
+    /** Esvazia a fila e devolve o que não chegou a ser enviado. */
+    @Synchronized fun clear(): List<Command> = queue.toList().also { queue.clear() }
 }
 
 class RemoteConnection(
@@ -134,6 +142,8 @@ class RemoteConnection(
     private val onProblem: (LinkProblem) -> Unit = {},
     /** Versão informada pelo agente ao conectar; vazia em agentes anteriores à 0.3.9. */
     private val onAgent: (String) -> Unit = {},
+    /** Teclas que mudam o texto do PC (⌫, Enter…) ficaram sem confirmação; não se sabe se chegaram. */
+    private val onUncertainKey: () -> Unit = {},
 ) : AutoCloseable {
     private val executor = Executors.newSingleThreadScheduledExecutor { runnable -> Thread(runnable, "sofapad-link").apply { isDaemon = true } }
     private val queue = CommandBuffer()
@@ -208,9 +218,10 @@ class RemoteConnection(
 
     private fun update(value: LinkState) { state = value; onState(value) }
     private fun discard() {
-        val uncertain = pending.values.any { it.first is Command.Text } || queue.clear()
-        queue.clear(); pending.clear()
-        if (uncertain) onUncertainText()
+        val lost = pending.values.map { it.first } + queue.clear()
+        pending.clear()
+        if (lost.any { it is Command.Text }) onUncertainText()
+        else if (lost.any { it is Command.Key && it.name != Shortcut.CTRL_C }) onUncertainKey()
     }
     private fun pauseInternal() {
         active = false
@@ -237,7 +248,7 @@ class RemoteConnection(
         socket = http.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) { post { if (generation == current) runCatching { receive(text) }.onFailure { fail(true) } } }
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) { post { if (generation == current) {
-                val identity = t is SSLHandshakeException || t is javax.net.ssl.SSLPeerUnverifiedException
+                val identity = t.isIdentityFailure()
                 when {
                     response?.code in listOf(401, 403) -> onProblem(LinkProblem.UNAUTHORIZED)
                     response?.code == 409 -> onProblem(LinkProblem.BUSY)

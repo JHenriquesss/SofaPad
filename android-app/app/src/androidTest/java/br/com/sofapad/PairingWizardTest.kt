@@ -63,6 +63,22 @@ class PairingWizardTest {
         compose.onNodeWithTag("pairing_step").assertTextContains("passo 1 de 3", substring = true)
     }
 
+    @Test fun failedPairingGoesBackToThePcThatWasAlreadyPaired() {
+        open()
+        // Portas fechadas do próprio aparelho: as duas conexões falham sem depender de rede.
+        val saved = ConnectionSettings("127.0.0.1", 1, identity, "a".repeat(64), true)
+        val other = ConnectionSettings("127.0.0.1", 2, identity, "0".repeat(64), true)
+        compose.runOnIdle { simulator.resume(); simulator.paired(saved); simulator.startPairing(other, "a1b2c3d4", "Teste") }
+        compose.runOnIdle { assertTrue(simulator.pairingBusy) }
+        compose.waitUntil(15_000) { !simulator.pairingBusy }
+        compose.runOnIdle {
+            assertTrue(simulator.pairingError.isNotEmpty())
+            assertSame(saved, simulator.pairedPc)
+            assertTrue("não fica preso na simulação", simulator.state.remoteMode)
+            simulator.simulation()
+        }
+    }
+
     @Test fun settingsShowOnePairingButtonInsteadOfTheLongForm() {
         compose.setContent { MaterialTheme { androidx.compose.foundation.layout.Column { ConnectionPanel(simulator) } } }
         compose.onNodeWithText("IP do PC").assertDoesNotExist()
